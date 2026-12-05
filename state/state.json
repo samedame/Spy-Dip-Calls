@@ -1,0 +1,11 @@
+{
+ "equity": 1500.0,
+ "position": null,
+ "last_exit": null,
+ "trades": [],
+ "version": "1074506",
+ "start_equity": 1500.0,
+ "runs": {
+  "evening": "2026-12-04"
+ }
+}
