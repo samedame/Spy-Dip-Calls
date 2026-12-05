@@ -70,5 +70,13 @@ for p in posts:
 print(f"sessions {len(SESS)}  trades bot {len(got)} vs backtest {len(exp)}  mismatches {bad}  end equity {st['equity']:.2f}")
 print('ledger rows', sum(1 for _ in open(store.LEDGER)) - 1, ' discord posts', len(posts), kinds)
 json.dump(posts, open(os.path.join(out, 'discord_payloads.json'), 'w'), indent=1, default=str)
-print('sample BUY embed:'); print(json.dumps(next(e for p in posts for e in p['embeds'] if e['title'].startswith('🟢 BUY')), indent=1)[:2500])
-sys.exit(1 if bad else 0)
+buys = [e for p in posts for e in p['embeds'] if e['title'].startswith('🟢 BUY')]
+if buys and not os.environ.get('QUIET'): print('sample BUY embed:'); print(json.dumps(buys[0], indent=1)[:2500])
+sh = json.load(open(store.SHADOW))
+print('shadow books:'); [print('  ' + l) for l in __import__('dipcall.shadow', fromlist=['x']).summary_lines(sh['books'])]
+ctrl = 'MISMATCH ' + sh['control_mismatch'] if sh.get('control_mismatch') else 'ok'
+print('shadow control (BASE == live ledger):', ctrl, ' iv21 days recorded:', len(sh['iv21']))
+fills = sum(1 for _ in open(store.FILLS)) - 1 if os.path.exists(store.FILLS) else 0
+print('suggested fills logged:', fills)
+bad += ctrl != 'ok'
+sys.exit(1 if bad and not os.environ.get('NO_COMPARE') else 0)

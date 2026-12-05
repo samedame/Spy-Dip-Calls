@@ -89,7 +89,7 @@ def to_quote(o):
                  bid=_f(o.get('bid')), ask=_f(o.get('ask')), bid_size=int(_f(o.get('bidsize'))), ask_size=int(_f(o.get('asksize'))))
 
 
-def yahoo_bars(days=200):
+def yahoo_bars(days=400):
     """Consolidated daily SPY bars with dividend-adjusted close (the research signal uses adjusted closes)."""
     now = int(time.time())
     url = (f'https://query2.finance.yahoo.com/v8/finance/chart/SPY?period1={now - days * 86400}&period2={now + 86400}'

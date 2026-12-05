@@ -1,5 +1,5 @@
 """Discord webhook messages."""
-import json, os, urllib.request, time
+import json, os, urllib.request, time, math
 from .strategy import occ_to_text, HOLD_SESSIONS
 
 GREEN, RED, AMBER, BLUE, GREY = 0x2ECC71, 0xE74C3C, 0xF1C40F, 0x3498DB, 0x95A5A6
@@ -35,22 +35,36 @@ def E(title, color, fields=(), desc=None):
 def pct(x): return f'{100 * x:+.2f}%'
 
 
+def buy_limit(bid, ask):
+    """Suggested opening limit: the mid, rounded up to the cent, never above the ask (tested as EP_mid)."""
+    return min(ask, math.ceil(round((bid + ask) / 2 * 100, 6)) / 100)
+
+
+def sell_limit(bid, ask):
+    """Suggested closing limit: bid + 1/4 of the spread, to the cent, never below the bid (tested as XP_25)."""
+    return max(bid, round((bid + 0.25 * (ask - bid)) * 100) / 100)
+
+
 def signal_text(s):
     return (f"3-day adj return {pct(s['r3'])} vs trigger {pct(s['threshold'])} ({'yes' if s['dip'] else 'no'}) · "
             f"close location {s['ibs']:.2f} vs < 0.25 ({'yes' if s['low_close'] else 'no'})")
+
+FILL_NOTE = 'Log what you actually paid/received in journal/my_fills.csv (see README) so the fill model can be checked.'
 
 
 def entry(pick, cal, late=None):
     exit_day = cal.nth_after(__import__('datetime').date.fromisoformat(pick['entry']), HOLD_SESSIONS)
     f = [('Contract', f"{occ_to_text(pick['symbol'])}\n`SPY{pick['symbol']}`", False),
-         ('Buy', f"{pick['qty']} contract(s) · limit at the ask **${pick['ask']:.2f}** (bid ${pick['bid']:.2f})", False),
+         ('Buy', f"{pick['qty']} contract(s) · limit **${buy_limit(pick['bid'], pick['ask']):.2f}** (mid). If not filled in ~5 min, "
+                 f"raise to the ask **${pick['ask']:.2f}** (the price the model assumes). Don't chase above the ask.", False),
          ('Cost (model)', f"${pick['total_cost']:.2f} of ${pick['budget']:.2f} budget (5% of ${pick['equity_before']:,.2f})", True),
          ('Delta / DTE', f"{pick['delta']:.3f} (rung {pick['target']}) · {pick['dte']} days", True),
          ('Spread', f"{100 * pick['spread']:.1f}%", True),
          ('Stop rule', f"Checked only at 10:00 ET each session: sell if bid ≤ **${pick['stop_bid']:.2f}**. Do not place a resting stop order.", False),
          ('Time exit', f"Sell at 10:00 ET on **{exit_day:%a %b %d}** (10th session) if not stopped", False),
          ('Why', signal_text(dict(r3=pick['r3'], threshold=pick['threshold'], ibs=pick['ibs'],
-                                  dip=pick['r3'] <= pick['threshold'], low_close=pick['ibs'] < 0.25)), False)]
+                                  dip=pick['r3'] <= pick['threshold'], low_close=pick['ibs'] < 0.25)), False),
+         ('Fill journal', FILL_NOTE, False)]
     return E(f"🟢 BUY {pick['qty']}× {occ_to_text(pick['symbol'])}" + (f' ({late})' if late else ''), GREEN, f)
 
 
@@ -58,10 +72,18 @@ def exit_(tr, late=None):
     reason = 'STOP (-50%)' if tr['reason'] == 'stop' else 'TIME EXIT (10th session)'
     win = tr['pnl'] > 0
     bid = f"${tr['exit_bid']:.2f}" if tr.get('exit_bid') is not None else 'n/a'
-    f = [('Sell', f"{tr['qty']}× `SPY{tr['symbol']}` at the bid **{bid}** now", False),
+    if tr.get('exit_bid') is not None and tr.get('exit_ask') is not None and tr['valid_exit'] and sell_limit(tr['exit_bid'], tr['exit_ask']) > tr['exit_bid']:
+        sell = (f"{tr['qty']}× `SPY{tr['symbol']}` now · limit **${sell_limit(tr['exit_bid'], tr['exit_ask']):.2f}** (bid + ¼ spread). "
+                f"If not filled in ~5 min, sell at the bid **{bid}**.")
+    elif tr['valid_exit']:
+        sell = f"{tr['qty']}× `SPY{tr['symbol']}` at the bid **{bid}** now (the spread is too narrow to improve on it)"
+    else:
+        sell = f"{tr['qty']}× `SPY{tr['symbol']}` now at the best price available"
+    f = [('Sell', sell, False),
          ('Result (model)', f"${tr['pnl']:+,.2f} ({pct(tr['ret'])}) after {tr['sessions']} sessions", True),
          ('Realistic-fee view', f"${tr['v0_pnl']:+,.2f}" if tr.get('v0_pnl') is not None else 'n/a', True),
-         ('Strategy equity', f"${tr['equity_after']:,.2f}", True)]
+         ('Strategy equity', f"${tr['equity_after']:,.2f}", True),
+         ('Fill journal', FILL_NOTE, False)]
     if not tr['valid_exit']:
         f.append(('⚠️ Quote', 'No valid bid/size at 10:00 ET. Sell at best available; the ledger books this as a full loss, as the backtest did.', False))
     return E(f"{'🟢' if win else '🔴'} SELL — {reason}: {occ_to_text(tr['symbol'])}" + (f' ({late})' if late else ''), GREEN if win else RED, f)

@@ -1,11 +1,12 @@
 """Runner. Modes: morning (10:00 ET decision), evening (post-close signal preview), status, ping."""
-import os, sys, time, datetime as dt, traceback
+import os, sys, time, json, datetime as dt, traceback
 from zoneinfo import ZoneInfo
 from . import store, notify
 from .feeds import Tradier, yahoo_bars
 from .market_calendar import Calendar
 from .strategy import compute_signal, add_deltas, EXP_LO, EXP_HI, occ_to_text
 from .engine import morning_step
+from . import shadow
 
 ET = ZoneInfo('America/New_York')
 FORCE = os.environ.get('FORCE') == '1'
@@ -76,21 +77,35 @@ def morning():
     def spot():
         if 'S' not in spot_cache: spot_cache['S'] = tr.spot()[0]
         return spot_cache['S']
-    def chain_fn():
-        exps = [e for e in tr.expirations() if EXP_LO <= (e - today).days <= EXP_HI]
-        qs = []
-        for e in exps: qs += tr.chain(e)
-        return add_deltas(qs, today, spot(), cal.minutes_to_close(today))
-    ev = morning_step(st, today, sig, chain_fn, tr.option_quote,
+    chain_cache, quote_cache = {}, {}
+    def chain_fn():   # fetched once per run and shared with the shadow books
+        if 'q' not in chain_cache:
+            exps = [e for e in tr.expirations() if EXP_LO <= (e - today).days <= EXP_HI]
+            qs = []
+            for e in exps: qs += tr.chain(e)
+            chain_cache['q'] = add_deltas(qs, today, spot(), cal.minutes_to_close(today))
+        return chain_cache['q']
+    def held(sym):
+        if sym not in quote_cache: quote_cache[sym] = tr.option_quote(sym)
+        return quote_cache[sym]
+    ev = morning_step(st, today, sig, chain_fn, held,
                       lambda e: cal.count_after_through(today, e),
                       lambda e: cal.count_after_through(dt.date.fromisoformat(e), today))
     embeds = []
     for e in ev:
         if e['kind'] == 'exit':
             store.append_trade(e['trade']); embeds.append(notify.exit_(e['trade'], late))
+            t_ = e['trade']; q_ = e['quote']
+            if q_ is not None and t_['valid_exit']:
+                store.append_fill(dict(date=today.isoformat(), time_et=f'{now:%H:%M}', side='sell', reason=t_['reason'], symbol=t_['symbol'],
+                                       qty=t_['qty'], bid=q_.bid, ask=q_.ask, mid=round((q_.bid + q_.ask) / 2, 4),
+                                       suggested_limit=notify.sell_limit(q_.bid, q_.ask), fallback_price=q_.bid, model_price=q_.bid))
         elif e['kind'] == 'hold': embeds.append(notify.hold(e))
         elif e['kind'] == 'entry':
-            e['pick']['spot'] = spot(); embeds.append(notify.entry(e['pick'], cal, late))
+            p_ = e['pick']; p_['spot'] = spot(); embeds.append(notify.entry(p_, cal, late))
+            store.append_fill(dict(date=today.isoformat(), time_et=f'{now:%H:%M}', side='buy', reason='entry', symbol=p_['symbol'],
+                                   qty=p_['qty'], bid=p_['bid'], ask=p_['ask'], mid=round((p_['bid'] + p_['ask']) / 2, 4),
+                                   suggested_limit=notify.buy_limit(p_['bid'], p_['ask']), fallback_price=p_['ask'], model_price=p_['ask']))
         elif e['kind'] == 'no_trade': embeds.append(notify.no_trade(e))
         elif e['kind'] == 'skip': embeds.append(notify.skip(e))
     if warn and (embeds or sig is None):
@@ -101,6 +116,42 @@ def morning():
     st['last_signal'] = sig and {k: (v.isoformat() if hasattr(v, 'isoformat') else v) for k, v in sig.items()}
     store.save(st)
     print(f'morning done: {[e["kind"] for e in ev]} equity {st["equity"]:.2f}')
+    try:   # never affects the real alert or ledger above
+        run_shadow(st, today, bars if sig is not None else None, sig, tr, cal, spot, chain_fn, held)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc(); print('shadow books failed (real alert unaffected)')
+
+
+def run_shadow(st, today, bars, sig, tr, cal, spot, chain_fn, held):
+    """Advance the shadow books (see dipcall/shadow.py and SHADOW.md). Nothing here is posted or traded."""
+    sh = store.load_shadow(st.get('start_equity', 1500))
+    t = today.isoformat()
+    if sh.get('last_run') == t and not FORCE:
+        return
+    sh['started'] = sh.get('started') or t
+    try:   # today's 21-day ATM IV, used if today turns out to be a signal day (VR_ivlt20)
+        e21 = shadow.nearest_21(tr.expirations(), today)
+        v = shadow.iv21(tr.chain(e21), today, spot(), cal.minutes_to_close(today)) if e21 else None
+        if v is not None: sh['iv21'][t] = round(v, 5)
+    except Exception as ex:  # noqa: BLE001
+        print(f'iv21 not recorded: {ex}')
+    sh['iv21'] = dict(sorted(sh['iv21'].items())[-30:])
+    ctx = shadow.context(bars, sh['iv21']) if sig is not None and bars else None
+    rows = []
+    for name, cfg in shadow.VARIANTS.items():
+        book = sh['books'][name]
+        for kind, det in shadow.step(book, cfg, today, sig, ctx, chain_fn, held,
+                                     lambda e: cal.count_after_through(today, e),
+                                     lambda e: cal.count_after_through(dt.date.fromisoformat(e), today), spot, cal.is_session):
+            rows.append(dict(date=t, variant=name, event=kind, detail=det, equity=round(book['equity'], 2)))
+    b = sh['books']['BASE']
+    same = (len(b['trades']) == len(st['trades']) and all(x['entry'] == y['entry'] and x['symbol'] == y['symbol'] and abs(x['pnl'] - y['pnl']) < 0.01
+                                                         for x, y in zip(b['trades'], st['trades']))
+            and (b['position'] or {}).get('symbol') == (st['position'] or {}).get('symbol'))
+    if not same: sh.setdefault('control_mismatch', t)
+    sh['last_run'] = t
+    store.save_shadow(sh); store.append_shadow_log(rows)
+    print(f"shadow: {len(rows)} events; control {'ok' if same else 'MISMATCH'}")
 
 
 def evening():
@@ -143,6 +194,13 @@ def summary_embed(st):
          ('Closed trades', f'{len(t)} ({wins} winners)', True),
          ('Realistic-fee P&L', f"${sum(x.get('v0_pnl') or 0 for x in t):+,.2f}", True),
          ('Open position', f"{pos['qty']}× {occ_to_text(pos['symbol'])} since {pos['entry']}" if pos else 'none', False)]
+    if os.path.exists(store.SHADOW):
+        sh = json.load(open(store.SHADOW))
+        flag = ' ⚠️ control mismatch' if sh.get('control_mismatch') else ''
+        f.append((f"Shadow books (not traded, since {sh.get('started')}){flag}", '\n'.join(shadow.summary_lines(sh['books']))[:1000], False))
+    if os.path.exists(store.FILLS):
+        n = sum(1 for _ in open(store.FILLS)) - 1
+        f.append(('Fill journal', f'{n} suggested fills logged; compare with journal/my_fills.csv via tools/fill_report.py', False))
     if t:
         f.append(('Last trades', '\n'.join(f"{x['entry']}→{x['exit']} {x['reason']} ${x['pnl']:+.2f}" for x in t[-5:]), False))
     return notify.E('📊 Weekly summary', notify.BLUE, f)
