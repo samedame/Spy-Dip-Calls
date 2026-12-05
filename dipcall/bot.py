@@ -181,13 +181,13 @@ def evening():
             if cc: e.setdefault('fields', []).append(dict(name='Check', value=cc, inline=False))
             embeds.append(e)
     if today.weekday() == 4 or cal.next(today).weekday() < today.weekday():
-        embeds.append(summary_embed(st))
+        embeds.append(summary_embed(st, bars))
     if embeds: notify.post(embeds)
     st['runs']['evening'] = today.isoformat(); store.save(st)
     print('evening done')
 
 
-def summary_embed(st):
+def summary_embed(st, bars=None):
     t = st['trades']; wins = sum(1 for x in t if x['pnl'] > 0)
     pos = st['position']
     f = [('Strategy equity (model)', f"${st['equity']:,.2f} (start ${st.get('start_equity', 1500):,.2f})", True),
@@ -198,6 +198,17 @@ def summary_embed(st):
         sh = json.load(open(store.SHADOW))
         flag = ' ⚠️ control mismatch' if sh.get('control_mismatch') else ''
         f.append((f"Shadow books (not traded, since {sh.get('started')}){flag}", '\n'.join(shadow.summary_lines(sh['books']))[:1000], False))
+    if bars:
+        try:
+            from . import evalue
+            cb = {(x['date'].isoformat() if hasattr(x['date'], 'isoformat') else x['date']): x['adj'] for x in bars}
+            ls = [evalue.line('Live ledger', st['trades'], cb)]
+            if os.path.exists(store.SHADOW):
+                for k, bk in json.load(open(store.SHADOW))['books'].items():
+                    ls.append(evalue.line(k, bk['trades'], cb))
+            f.append(('Evidence (e-values; 20 = edge shown at 5%)', '\n'.join(ls)[:1000], False))
+        except Exception as ex:  # noqa: BLE001
+            print(f'e-values skipped: {ex}')
     if os.path.exists(store.FILLS):
         n = sum(1 for _ in open(store.FILLS)) - 1
         f.append(('Fill journal', f'{n} suggested fills logged; compare with journal/my_fills.csv via tools/fill_report.py', False))

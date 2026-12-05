@@ -45,7 +45,8 @@ The morning run also advances eight paper books, the frozen rule (BASE, a contro
 3-of-4 near misses: trend above SMA100, within 5% of the high, 21-day IV < 20%, strikes ≤ 5% OTM, 10% spread cap, −80% stop, monthly
 expiries only. They share the live quotes and never touch the real alert; a failure there is logged and ignored. The weekly summary
 lists each book's equity. The rule for ever adopting one is pre-registered in `SHADOW.md` (earliest review: 30 BASE trades).
-Files: `state/shadow.json`, `state/shadow_log.csv`.
+Files: `state/shadow.json`, `state/shadow_log.csv`. The Friday summary also shows an e-value per book and for the live ledger
+(`dipcall/evalue.py`; 20 = an edge over SPY shown at the 5% level, valid however often you look). Expect it to sit near 1 for years.
 
 ## Setup
 1. Create the public repo `samedame/Spy-Dip-Calls` (public, so Actions minutes are free). Push with git or the `gh` CLI; uploading through the web drops the `.github` folder.
@@ -76,7 +77,7 @@ Files: `state/shadow.json`, `state/shadow_log.csv`.
 - `state/state.json` and `state/ledger.csv` are committed back after each run.
 
 ## Verification (done before delivery)
-- **Unit tests:** 27 tests (`python -m unittest discover -s tests`). `tests/test_shadow.py` covers the shadow selection (identical to the frozen pick on 300 random chains with no change applied), the trend, drawdown and IV filters, the IV calculation, the −80% stop and the limit-price rounding. `tests/test_bot.py` covers the signal formula, delta, ladder and tie rules, spread and session rules, stop threshold, invalid quotes, one-position-at-a-time and no re-entry on an exit day, the NYSE 2026 holidays and early closes, Tradier parsing, and contract names.
+- **Unit tests:** 28 tests (`python -m unittest discover -s tests`). `tests/test_shadow.py` covers the shadow selection (identical to the frozen pick on 300 random chains with no change applied), the trend, drawdown and IV filters, the IV calculation, the −80% stop and the limit-price rounding. `tests/test_bot.py` covers the signal formula, delta, ladder and tie rules, spread and session rules, stop threshold, invalid quotes, one-position-at-a-time and no re-entry on an exit day, the NYSE 2026 holidays and early closes, Tradier parsing, and contract names.
 - **Parity with the backtest:** replaying the bot's own engine on the 2026 Databento OPRA 10:00 ET quotes (210 sessions) gave **15 of 15 identical trades** (same entry, exit, contract, quantity and P&L to the cent) and ending equity **$2,723.88**, the same as the independent rebuild. Command: `tools/parity.py`.
 - **Whole-bot replay:** the real `morning()` code path, with simulated clocks and fake feeds over the same 210 sessions, produced the same 15 trades and 15 ledger rows. It also generated 82 Discord payloads (15 BUY, 52 HOLD, 15 SELL, 8 ignored or no-trade). Command: `tools/replay_bot.py`. After the 2026-12-05 update the same replay still gives 15 of 15 trades and $2,723.88; the BASE shadow book matches the ledger, and each shadow book reproduces its backtest result for 2026 H2 exactly (H1 too, apart from positions still open at the window's end).
 - **Signal parity:** checked every day from 2018-06 to 2026-11 (2,127 days). The bot fired 185 signals and the research code fired 185, with 0 mismatches.

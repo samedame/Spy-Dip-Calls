@@ -94,6 +94,22 @@ class Stop(unittest.TestCase):
         self.assertTrue(run({}, 0.40)); self.assertFalse(run(dict(stop=0.8), 0.40)); self.assertTrue(run(dict(stop=0.8), 0.20))
 
 
+class EValue(unittest.TestCase):
+    def test_null_stays_low_and_edge_grows(self):
+        from dipcall.evalue import e_process, excesses
+        import random
+        rng = random.Random(3)
+        hits = 0
+        for _ in range(400):
+            xs = [rng.choice([-0.6, -0.6, -0.6, 1.8]) for _ in range(150)]   # mean exactly 0
+            if max(e_process(xs)) >= 20: hits += 1
+        self.assertLess(hits / 400, 0.06)
+        xs = [rng.choice([-0.6, -0.6, 2.5]) for _ in range(300)]            # mean +0.43
+        self.assertGreater(max(e_process(xs)), 20)
+        tr = [dict(entry='2026-01-02', exit='2026-01-09', ret=0.5)]
+        self.assertAlmostEqual(excesses(tr, {'2026-01-02': 100.0, '2026-01-09': 110.0})[0], 0.4)
+
+
 class Limits(unittest.TestCase):
     def test_limits(self):
         self.assertEqual(buy_limit(0.60, 0.65), 0.63)   # mid 0.625 rounded up

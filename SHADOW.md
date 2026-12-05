@@ -34,3 +34,9 @@ Replay check (2026 OPRA archive, windows run separately): every book reproduced 
 4. If none qualifies, nothing changes and the shadow books keep running.
 5. No book is added, removed or redefined before the review. A new idea gets its own book with its own start date and its own
    review, and is never compared over a period it was chosen from.
+
+## Addendum 1 (2026-12-05, before any live shadow result): e-values reported, review rule unchanged
+The Friday summary now also shows a betting e-process per book (`dipcall/evalue.py`): excess per closed trade = return on cost
+minus SPY's return over the same entry-to-exit closes; under "no edge" the chance it ever reaches 20 is at most 5% however often it
+is looked at. It is reported for information. It does not change the review rule above; a book reaching 20 before the review is
+noted, not adopted. Expect values near 1 for years: at about 15 trades a year an edge of the backtested size needs hundreds of trades.
