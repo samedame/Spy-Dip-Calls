@@ -27,10 +27,10 @@ Alert-only. It never places orders. This is research, not financial advice.
 - **📊 Weekly summary** (Friday evening), plus **❌ error** alerts.
 
 ## Setup
-1. Create the public repo `samedame/spy-dipcall-1074506` (public, so Actions minutes are free). Push with git or the `gh` CLI; uploading through the web drops the `.github` folder.
+1. Create the public repo `samedame/Spy-Dip-Calls` (public, so Actions minutes are free). Push with git or the `gh` CLI; uploading through the web drops the `.github` folder.
    ```
-   cd spy-dipcall-1074506 && git init && git add . && git commit -m "dip-call 1074506 bot"
-   gh repo create samedame/spy-dipcall-1074506 --public --source . --push
+   (already created; code lives at the repo root)
+   https://github.com/samedame/Spy-Dip-Calls
    ```
 2. Add repo secrets:
    - `DISCORD_WEBHOOK_URL`
@@ -41,8 +41,8 @@ Alert-only. It never places orders. This is research, not financial advice.
 
    | Job | Repo | Workflow | Ref | Inputs | Time (ET, weekdays) |
    |---|---|---|---|---|---|
-   | spy-dipcall-morning | samedame/spy-dipcall-1074506 | dipcall.yml | main | `{"mode":"morning"}` | 09:55 |
-   | spy-dipcall-evening | samedame/spy-dipcall-1074506 | dipcall.yml | main | `{"mode":"evening"}` | 16:35 |
+   | spy-dipcall-morning | samedame/Spy-Dip-Calls | dipcall.yml | main | `{"mode":"morning"}` | 09:55 |
+   | spy-dipcall-evening | samedame/Spy-Dip-Calls | dipcall.yml | main | `{"mode":"evening"}` | 16:35 |
 
    - The morning run waits until 10:00:00 ET before reading quotes.
    - GitHub cron backups exist. Each run is ignored if it falls outside its time window or the same run already finished that day.

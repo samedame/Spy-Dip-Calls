@@ -1,0 +1,73 @@
+name: dipcall
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: morning | evening | status | ping
+        required: true
+        default: ping
+      force:
+        description: "1 = ignore once-per-day and time-window guards"
+        required: false
+        default: "0"
+      scheduled_for_et:
+        description: "Set by the Cloudflare open-scheduler (informational)"
+        required: false
+        default: ""
+      trigger:
+        description: "cf-scheduler | test | manual"
+        required: false
+        default: "manual"
+  schedule:
+    # Backups only; the Cloudflare open-scheduler is the primary trigger. The bot ignores runs outside its window
+    # and anything already done today. UTC: 13:55/14:55 cover 09:55 ET in EDT/EST; 20:35/21:35 cover 16:35 ET.
+    - cron: "55 13,14 * * 1-5"
+    - cron: "35 20,21 * * 1-5"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dipcall-state
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pick mode
+        id: m
+        env:
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          SCHED: ${{ github.event.schedule }}
+        run: |
+          if [ -n "$INPUT_MODE" ]; then echo "mode=$INPUT_MODE" >> "$GITHUB_OUTPUT";
+          elif [ "$SCHED" = "55 13,14 * * 1-5" ]; then echo "mode=morning" >> "$GITHUB_OUTPUT";
+          else echo "mode=evening" >> "$GITHUB_OUTPUT"; fi
+      - name: Run bot
+        env:
+          TRADIER_API_KEY: ${{ secrets.TRADIER_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          START_EQUITY: ${{ secrets.START_EQUITY }}
+          FORCE: ${{ github.event.inputs.force }}
+          SCHEDULED_FOR_ET: ${{ github.event.inputs.scheduled_for_et }}
+          RUN_TRIGGER: ${{ github.event.inputs.trigger }}
+        run: |
+          echo "trigger=${RUN_TRIGGER:-schedule} scheduled_for_et=${SCHEDULED_FOR_ET:-n/a}"
+          python -m dipcall "${{ steps.m.outputs.mode }}"
+      - name: Commit state
+        if: always()
+        run: |
+          git config user.name "dipcall-bot"
+          git config user.email "dipcall-bot@users.noreply.github.com"
+          git add state/ || true
+          if git diff --cached --quiet; then echo "no state change"; exit 0; fi
+          git commit -m "state: ${{ steps.m.outputs.mode }} $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do git pull --rebase --autostash && git push && exit 0; sleep 5; done
+          exit 1
