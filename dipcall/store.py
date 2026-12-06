@@ -8,7 +8,7 @@ LEDGER = os.path.join(DIR, 'ledger.csv')
 SHADOW = os.path.join(DIR, 'shadow.json')
 SHADOW_LOG = os.path.join(DIR, 'shadow_log.csv')
 FILLS = os.path.join(DIR, 'fills_intended.csv')
-FILL_COLS = ['date', 'time_et', 'side', 'reason', 'symbol', 'qty', 'bid', 'ask', 'mid', 'suggested_limit', 'fallback_price', 'model_price']
+FILL_COLS = ['date', 'time_et', 'side', 'reason', 'symbol', 'qty', 'bid', 'ask', 'mid', 'suggested_limit', 'step_limit', 'fallback_price', 'model_price']
 COLS = ['entry', 'exit', 'symbol', 'qty', 'ask', 'bid', 'exit_bid', 'delta', 'target', 'dte', 'cost_per_contract', 'total_cost',
         'reason', 'valid_exit', 'sessions', 'pnl', 'ret', 'v0_pnl', 'equity_before', 'equity_after', 'signal_date', 'r3', 'threshold', 'ibs']
 
@@ -52,8 +52,11 @@ def append_fill(row):
 def load_shadow(start_equity):
     from .shadow import new_books, VARIANTS
     sh = json.load(open(SHADOW)) if os.path.exists(SHADOW) else dict(books=new_books(start_equity), iv21={}, started=None)
-    for k, b in new_books(start_equity).items():   # a variant added later starts fresh
-        sh['books'].setdefault(k, b)
+    for k, b in new_books(start_equity).items():   # a variant added later starts fresh, with its own start date
+        if k not in sh['books']:
+            b['started'] = None; sh['books'][k] = b
+        else:
+            sh['books'][k].setdefault('started', sh.get('started'))
     return sh
 
 

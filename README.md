@@ -20,30 +20,37 @@ Alert-only. It never places orders. This is research, not financial advice.
 
 ## What you'll see in Discord
 - **🟡 SIGNAL** (about 16:35 ET): today's close triggered; the bot will look for a contract at 10:00 ET tomorrow.
-- **🟢 BUY** (10:00 ET): the contract, quantity, a suggested limit at the mid (raise to the ask after ~5 minutes if unfilled), cost vs budget, delta, days to expiry, spread, stop trigger, time-exit date, and why it fired.
+- **🟢 BUY** (10:00 ET): the contract, quantity, a three-step limit (mid, then 75% of the spread after ~2 minutes, then the ask after ~5), cost vs budget, delta, days to expiry, spread, stop trigger, time-exit date, and why it fired.
 - **⏳ HOLD** (10:00 ET daily while holding): current bid, value, and sessions left.
-- **🔴 / 🟢 SELL** (10:00 ET): stop or time exit, a suggested limit at bid + ¼ spread (drop to the bid after ~5 minutes if unfilled), P&L under both cost models and the new equity.
+- **🔴 / 🟢 SELL** (10:00 ET): stop or time exit, a suggested limit at bid + ¼ spread (drop to the bid after ~2 minutes if unfilled), P&L under both cost models and the new equity.
 - **⚪ No trade or ignored signal**: why nothing was bought (ladder log, position already open, exited today).
 - **📊 Weekly summary** (Friday evening), plus **❌ error** alerts.
 
 ## Your side: fills, cash and the journal (added 2026-12-05)
-The all-variables test (195 single changes) found no rule change worth adding. The only things that helped in every window were
-execution and cash, so the alerts now carry them. The rule, the ledger and the sizing are unchanged (still the frozen ask/bid model).
-- **Entries:** place a limit at the mid shown in the alert. If it hasn't filled in about 5 minutes, raise it to the ask shown (the price
-  the model assumes). Don't chase above it. Tested as EP_mid: beat the frozen fill in every window.
-- **Exits (stop or time):** limit at bid + ¼ of the spread; if unfilled after about 5 minutes, sell at the bid. Tested as XP_25.
+The all-variables test found no rule change worth adding. It was rerun on verified (consensus) bars on 2026-12-05; the three
+changes that passed there are a fill, a cash and a timing change, so the alerts carry those. The rule, the ledger and the sizing are
+unchanged (still the frozen ask/bid model).
+- **Entries, three steps:** start at the mid shown in the alert. If it hasn't filled in about 2 minutes, raise to the second price
+  (bid + ¾ of the spread). If still unfilled by about 5 minutes, the ask (what the model assumes). Don't chase above it.
+  Buying at ¾ of the spread passed on verified bars (EP_75) and is close to where real 2026 fills landed (about 0.71-0.73 of the
+  spread). The mid is a free first try, not a proven gain: EP_mid was a near miss on verified bars (it lost in 2022-25).
+- **Exits (stop or time):** limit at bid + ¼ of the spread; if unfilled after about 2 minutes, sell at the bid. This is a cheap try,
+  not a proven gain: XP_25 beat the frozen fill on verified bars but failed the robustness checks.
 - **Idle cash:** keep the uninvested balance earning interest (Robinhood's brokerage cash sweep or a money-market fund). Tested as
   IY_tbill: +12 points in 2022-25. Nothing in the bot changes for this.
 - **A minute or two of delay is fine:** filling at 10:01 instead of 10:00 made no measurable difference.
 - **Log every real fill** in `journal/my_fills.csv` (`date,side,symbol,qty,fill_price,notes`; side is `buy` or `sell`, symbol as in
   the alert, e.g. `SPY260227C00715000`). Edit it on github.com; the bot never writes to this file. The bot logs its suggested
   prices in `state/fills_intended.csv`. `python3 tools/fill_report.py` shows where your fills land inside the spread and how many
-  dollars they saved versus the model. If your fills don't come in near the mid, the tested improvement isn't real for you.
+  dollars they saved versus the frozen model and versus the supported model (buy at ¾ of the spread, sell at the bid). The bot also
+  logs the second-step price (`step_limit`). If your buys land above ¾ of the spread, the backtested edge is smaller for you.
 
 ## Shadow books (never traded or alerted)
-The morning run also advances eight paper books, the frozen rule (BASE, a control that must match the live ledger) plus the seven
-3-of-4 near misses: trend above SMA100, within 5% of the high, 21-day IV < 20%, strikes ≤ 5% OTM, 10% spread cap, −80% stop, monthly
-expiries only. They share the live quotes and never touch the real alert; a failure there is logged and ignored. The weekly summary
+The morning run also advances nine paper books: the frozen rule (BASE, a control that must match the live ledger), the seven
+3-of-4 near misses from the first test (trend above SMA100, within 5% of the high, 21-day IV < 20%, strikes ≤ 5% OTM, 10% spread
+cap, −80% stop, monthly expiries only), and HD_12 (time exit on the 12th session), added 2026-12-05 with its own start date and
+review. On verified bars three of the original seven (within 5% of the high, ≤ 5% OTM, −80% stop) dropped out; they keep running as
+pre-registered (`SHADOW.md`, addendum 2). They share the live quotes and never touch the real alert; a failure there is logged and ignored. The weekly summary
 lists each book's equity. The rule for ever adopting one is pre-registered in `SHADOW.md` (earliest review: 30 BASE trades).
 Files: `state/shadow.json`, `state/shadow_log.csv`. The Friday summary also shows an e-value per book and for the live ledger
 (`dipcall/evalue.py`; 20 = an edge over SPY shown at the 5% level, valid however often you look). Expect it to sit near 1 for years.
@@ -77,14 +84,22 @@ Files: `state/shadow.json`, `state/shadow_log.csv`. The Friday summary also show
 - `state/state.json` and `state/ledger.csv` are committed back after each run.
 
 ## Verification (done before delivery)
-- **Unit tests:** 28 tests (`python -m unittest discover -s tests`). `tests/test_shadow.py` covers the shadow selection (identical to the frozen pick on 300 random chains with no change applied), the trend, drawdown and IV filters, the IV calculation, the −80% stop and the limit-price rounding. `tests/test_bot.py` covers the signal formula, delta, ladder and tie rules, spread and session rules, stop threshold, invalid quotes, one-position-at-a-time and no re-entry on an exit day, the NYSE 2026 holidays and early closes, Tradier parsing, and contract names.
+- **Unit tests:** 31 tests (`python -m unittest discover -s tests`). `tests/test_shadow.py` covers the shadow selection (identical to the frozen pick on 300 random chains with no change applied), the trend, drawdown and IV filters, the IV calculation, the −80% stop, the 12-session hold and the limit-price rounding (including the ¾-spread step). `tests/test_bot.py` covers the signal formula, delta, ladder and tie rules, spread and session rules, stop threshold, invalid quotes, one-position-at-a-time and no re-entry on an exit day, the NYSE 2026 holidays and early closes, Tradier parsing, and contract names.
 - **Parity with the backtest:** replaying the bot's own engine on the 2026 Databento OPRA 10:00 ET quotes (210 sessions) gave **15 of 15 identical trades** (same entry, exit, contract, quantity and P&L to the cent) and ending equity **$2,723.88**, the same as the independent rebuild. Command: `tools/parity.py`.
 - **Whole-bot replay:** the real `morning()` code path, with simulated clocks and fake feeds over the same 210 sessions, produced the same 15 trades and 15 ledger rows. It also generated 82 Discord payloads (15 BUY, 52 HOLD, 15 SELL, 8 ignored or no-trade). Command: `tools/replay_bot.py`. After the 2026-12-05 update the same replay still gives 15 of 15 trades and $2,723.88; the BASE shadow book matches the ledger, and each shadow book reproduces its backtest result for 2026 H2 exactly (H1 too, apart from positions still open at the window's end).
+- **Verified-bar replay (2026-12-05, now the reference):** a data audit found the original research bars (Nasdaq-only) differ from
+  consensus daily bars, and the backtest needs warm-up history before its window. On consensus bars with warm-up the matching 2026
+  backtest is **14 trades, +84.2%**. The whole-bot replay on those bars gives **14 of 14 identical trades** and ending equity
+  **$2,762.29**, BASE matches the ledger, and every shadow book (HD_12 included) reproduces its verified-bar backtest in both halves of
+  2026. The bars and expected trades are committed as fixtures:
+  `SPOT_CSV=<local research bars> python3 tools/replay_bot.py QUOTES_DIR tests/fixtures/bars_verified_2017_2026.csv tests/fixtures/expected_trades_2026_verified.csv`
+  (the 10:00 ET spot comes from the licensed quote data, so it is read from a local file and not committed).
+  The live bot reads Yahoo bars, which agree with the consensus bars; the older Nasdaq-bar replay above is kept for history.
 - **Signal parity:** checked every day from 2018-06 to 2026-11 (2,127 days). The bot fired 185 signals and the research code fired 185, with 0 mismatches.
 - **Not tested here:** live Tradier, Yahoo and Discord calls (no keys in the build environment), and GitHub Actions timing. Run `ping` first.
 
 The research quote files are licensed (Databento) and are **not** included. The parity tools take local paths.
 
 ## Known limits
-- Real fills will differ from the model. The ledger still assumes the ask on entry and the bid on exit; the mid-price limits are an improvement to verify with `journal/my_fills.csv`, not something the ledger counts.
+- Real fills will differ from the model. The ledger still assumes the ask on entry and the bid on exit; the limit ladder is an improvement to verify with `journal/my_fills.csv`, not something the ledger counts.
 - The edge is unproven. It was picked from 2,107,392 configurations, and the 2026 data was used in its design. Keep positions small.

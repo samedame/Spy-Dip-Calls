@@ -99,13 +99,14 @@ def morning():
             if q_ is not None and t_['valid_exit']:
                 store.append_fill(dict(date=today.isoformat(), time_et=f'{now:%H:%M}', side='sell', reason=t_['reason'], symbol=t_['symbol'],
                                        qty=t_['qty'], bid=q_.bid, ask=q_.ask, mid=round((q_.bid + q_.ask) / 2, 4),
-                                       suggested_limit=notify.sell_limit(q_.bid, q_.ask), fallback_price=q_.bid, model_price=q_.bid))
+                                       suggested_limit=notify.sell_limit(q_.bid, q_.ask), step_limit=q_.bid, fallback_price=q_.bid, model_price=q_.bid))
         elif e['kind'] == 'hold': embeds.append(notify.hold(e))
         elif e['kind'] == 'entry':
             p_ = e['pick']; p_['spot'] = spot(); embeds.append(notify.entry(p_, cal, late))
             store.append_fill(dict(date=today.isoformat(), time_et=f'{now:%H:%M}', side='buy', reason='entry', symbol=p_['symbol'],
                                    qty=p_['qty'], bid=p_['bid'], ask=p_['ask'], mid=round((p_['bid'] + p_['ask']) / 2, 4),
-                                   suggested_limit=notify.buy_limit(p_['bid'], p_['ask']), fallback_price=p_['ask'], model_price=p_['ask']))
+                                   suggested_limit=notify.buy_limit(p_['bid'], p_['ask']), step_limit=notify.buy_step(p_['bid'], p_['ask']),
+                                   fallback_price=p_['ask'], model_price=p_['ask']))
         elif e['kind'] == 'no_trade': embeds.append(notify.no_trade(e))
         elif e['kind'] == 'skip': embeds.append(notify.skip(e))
     if warn and (embeds or sig is None):
@@ -140,6 +141,7 @@ def run_shadow(st, today, bars, sig, tr, cal, spot, chain_fn, held):
     rows = []
     for name, cfg in shadow.VARIANTS.items():
         book = sh['books'][name]
+        if book.get('started') is None: book['started'] = t
         for kind, det in shadow.step(book, cfg, today, sig, ctx, chain_fn, held,
                                      lambda e: cal.count_after_through(today, e),
                                      lambda e: cal.count_after_through(dt.date.fromisoformat(e), today), spot, cal.is_session):
@@ -197,7 +199,7 @@ def summary_embed(st, bars=None):
     if os.path.exists(store.SHADOW):
         sh = json.load(open(store.SHADOW))
         flag = ' ⚠️ control mismatch' if sh.get('control_mismatch') else ''
-        f.append((f"Shadow books (not traded, since {sh.get('started')}){flag}", '\n'.join(shadow.summary_lines(sh['books']))[:1000], False))
+        f.append((f"Shadow books (not traded, since {sh.get('started')}){flag}", '\n'.join(shadow.summary_lines(sh['books'], sh.get('started')))[:1000], False))
     if bars:
         try:
             from . import evalue

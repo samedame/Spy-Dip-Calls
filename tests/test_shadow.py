@@ -2,7 +2,7 @@ import unittest, random, datetime as dt, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from dipcall.strategy import Quote, select_contract, bs_delta
 from dipcall import shadow
-from dipcall.notify import buy_limit, sell_limit
+from dipcall.notify import buy_limit, sell_limit, buy_step, buy_text
 
 D = dt.date
 
@@ -110,12 +110,39 @@ class EValue(unittest.TestCase):
         self.assertAlmostEqual(excesses(tr, {'2026-01-02': 100.0, '2026-01-09': 110.0})[0], 0.4)
 
 
+class Hold12(unittest.TestCase):
+    def test_hd12_exits_on_12th_session(self):
+        pos = dict(entry='2026-03-02', symbol='x', qty=1, ask=1.0, cost_per_contract=104.3)
+        def run(cfg, k):
+            book = dict(equity=1500.0, position=dict(pos), last_exit=None, trades=[])
+            shadow.step(book, cfg, D(2026, 3, 20), None, None, None, lambda s: Quote('x', D(2026, 4, 17), 700, 0.9, 0.95, 5, 5),
+                        None, lambda e: k, lambda: 700.0, lambda d: True)
+            return book['position'] is None
+        self.assertTrue(run({}, 10)); self.assertFalse(run(dict(hold=12), 10)); self.assertFalse(run(dict(hold=12), 11)); self.assertTrue(run(dict(hold=12), 12))
+
+    def test_hd12_needs_12_sessions_to_expiry(self):
+        today = D(2026, 2, 20); e = D(2026, 3, 13)
+        ch = [q(735, 0.66, 0.68, e, 0.10)]
+        self.assertIsNotNone(shadow.select_variant(ch, today, 1500, lambda x: 11, 700.0, {})[0])
+        self.assertIsNone(shadow.select_variant(ch, today, 1500, lambda x: 11, 700.0, dict(hold=12))[0])
+        self.assertIsNotNone(shadow.select_variant(ch, today, 1500, lambda x: 12, 700.0, dict(hold=12))[0])
+
+
 class Limits(unittest.TestCase):
     def test_limits(self):
         self.assertEqual(buy_limit(0.60, 0.65), 0.63)   # mid 0.625 rounded up
         self.assertEqual(buy_limit(0.64, 0.65), 0.65)
         self.assertEqual(sell_limit(0.60, 0.68), 0.62)
         self.assertEqual(sell_limit(0.60, 0.61), 0.60)
+
+    def test_buy_step(self):
+        self.assertEqual(buy_step(0.56, 0.65), 0.63)    # 0.56 + 0.75 * 0.09 = 0.6275 -> 0.63
+        self.assertEqual(buy_step(0.64, 0.65), 0.65)    # one tick: never above the ask
+        self.assertEqual(buy_step(0.40, 0.42), 0.42)    # 0.415 -> 0.42 (the ask)
+        self.assertGreaterEqual(buy_step(0.40, 0.48), buy_limit(0.40, 0.48))
+        self.assertIn('nothing to save', buy_text(1, 0.64, 0.65))
+        self.assertIn('75% of the spread', buy_text(1, 0.56, 0.65))
+        self.assertNotIn('75% of the spread', buy_text(1, 0.40, 0.42))
 
 
 if __name__ == '__main__':

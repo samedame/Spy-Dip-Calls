@@ -40,3 +40,31 @@ The Friday summary now also shows a betting e-process per book (`dipcall/evalue.
 minus SPY's return over the same entry-to-exit closes; under "no edge" the chance it ever reaches 20 is at most 5% however often it
 is looked at. It is reported for information. It does not change the review rule above; a book reaching 20 before the review is
 noted, not adopted. Expect values near 1 for years: at about 15 trades a year an edge of the backtested size needs hundreds of trades.
+
+## Addendum 2 (2026-12-05, before any live shadow result): verified bars, and one new book (HD_12)
+**Bar source.** The windows above were computed on Nasdaq-only daily bars. A data audit (2026-12-05) built consensus bars (median
+of Yahoo, Tradier and a 1-minute archive) and found the signal history also needs warm-up rows from before the window. On those
+verified bars the 203-variable test was rerun. The original eight books are kept unchanged, as rule 5 requires, but three of them
+no longer reach 3 of 4 windows: TR_ddlt5, SD_otm0.05 and ST_0.8 are now "Drop". They keep running for the record; treat them as
+controls, not candidates. Verified-bar returns, % (2018-05..2021 / 2022-25 / 2026 H1 / 2026 H2; frozen rule +103.1 / +9.5 / +54.2 / +30.1):
+
+| Book | Verified bars | Verdict |
+|---|---|---|
+| TR_above100 | +106.5 / +25.6 / -5.7 / +47.0 | near miss |
+| TR_ddlt5 | +42.9 / +24.1 / -7.9 / +42.2 | drop |
+| VR_ivlt20 | +107.6 / +157.0 / -5.7 / +32.9 | near miss |
+| SD_otm0.05 | +89.8 / +21.9 / -8.5 / +44.5 | drop |
+| SP_pct0.10 | +131.1 / +10.8 / -8.4 / +31.4 | near miss |
+| ST_0.8 | +90.6 / +71.6 / -6.6 / +34.1 | drop |
+| EX_monthly | +168.4 / +10.8 / +75.8 / +50.1 | near miss |
+
+**New book HD_12** (time exit on the 12th session instead of the 10th; a contract also needs at least 12 sessions to expiry). It was
+the strongest near miss on verified bars: +162.3 / +137.2 / +118.1 / +14.6, beating the frozen rule in the first three windows and
+losing in 2026 H2. It was chosen from those windows, so under rule 5 it gets:
+- **its own start date**: the first morning run after this commit, stored as `started` in its book (`state/shadow.json`);
+- **its own review**: after HD_12 itself has closed 30 trades, or on 2029-06-30, whichever is first, using the same tests as rule 2
+  but against BASE over HD_12's own forward period only (BASE trades closed before HD_12's start date do not count);
+- it can only be adopted through that review, and rule 3 (at most one change) still applies across both reviews.
+
+Replay check (2026 OPRA archive, verified bars, windows run separately): BASE gave +54.2% / +30.1% and every book, HD_12 included,
+reproduced its verified-bar backtest for both halves of 2026 to the 0.1%.

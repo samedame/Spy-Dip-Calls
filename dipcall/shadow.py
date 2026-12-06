@@ -10,6 +10,7 @@ with exactly one change, defined as in the backtest (allvars/engine_all.py):
   SP_pct0.10   quoted spread cap 10% instead of 35% (applied before the expiry is chosen)
   ST_0.8       stop at -80% instead of -50%
   EX_monthly   only standard monthly expiries (third Friday; Thursday if that Friday is a holiday)
+  HD_12        time exit on the 12th session instead of the 10th; contracts need >= 12 sessions to expiry (added 2026-12-05)
 BASE is the unchanged rule: a control that must match the live ledger exactly.
 Review rule: see SHADOW.md (pre-registered before any shadow result existed).
 """
@@ -26,6 +27,7 @@ VARIANTS = {
     'SP_pct0.10': dict(cap=0.10),
     'ST_0.8': dict(stop=0.80),
     'EX_monthly': dict(monthly=True),
+    'HD_12': dict(hold=12),          # added 2026-12-05 (SHADOW.md addendum 2), own start date and review
 }
 
 
@@ -116,7 +118,7 @@ def select_variant(quotes, today, equity, sessions_to_expiry, spot, cfg, is_sess
         c = min(chain, key=lambda q: (abs(q.delta - tgt), q.strike))
         if abs(c.delta - tgt) > MAX_DELTA_GAP: log.append(f'{tgt}: too far'); continue
         ste = sessions_to_expiry(c.expiry)
-        if ste < MIN_SESSIONS_TO_EXPIRY: log.append(f'{tgt}: {ste} sessions'); continue
+        if ste < max(MIN_SESSIONS_TO_EXPIRY, cfg.get('hold', HOLD_SESSIONS)): log.append(f'{tgt}: {ste} sessions'); continue
         if c.ask <= MIN_ASK: log.append(f'{tgt}: ask <= 0.05'); continue
         if cfg.get('max_otm') is not None and c.strike / spot - 1 > cfg['max_otm']: log.append(f'{tgt}: > {cfg["max_otm"]:.0%} OTM'); continue
         cpc = FROZEN.buy(c.bid, c.ask)
@@ -136,7 +138,7 @@ def step(book, cfg, today, signal, ctx, chain_fn, held_quote_fn, sessions_to_exp
         valid = q is not None and 0 < q.bid <= q.ask and q.bid_size >= pos['qty']
         cpc = pos['cost_per_contract']; value = FROZEN.sell(q.bid, q.ask) if valid else None
         reason = None
-        if k >= HOLD_SESSIONS: reason = 'time'
+        if k >= cfg.get('hold', HOLD_SESSIONS): reason = 'time'
         elif valid and value - cpc <= -cfg.get('stop', STOP_FRACTION) * cpc: reason = 'stop'
         if reason:
             pnl = pos['qty'] * (value - cpc) if valid else -pos['qty'] * cpc
@@ -158,10 +160,11 @@ def step(book, cfg, today, signal, ctx, chain_fn, held_quote_fn, sessions_to_exp
     return out
 
 
-def summary_lines(books):
+def summary_lines(books, started=None):
     lines = []
     for k, b in books.items():
         n = len(b['trades']); w = sum(1 for x in b['trades'] if x['pnl'] > 0)
         o = ' · open' if b['position'] else ''
-        lines.append(f"{k}: ${b['equity']:,.0f} · {n} trades ({w} won){o}")
+        since = f" · since {b['started']}" if b.get('started') and b.get('started') != started else ''
+        lines.append(f"{k}: ${b['equity']:,.0f} · {n} trades ({w} won){o}{since}")
     return lines

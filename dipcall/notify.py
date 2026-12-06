@@ -36,12 +36,30 @@ def pct(x): return f'{100 * x:+.2f}%'
 
 
 def buy_limit(bid, ask):
-    """Suggested opening limit: the mid, rounded up to the cent, never above the ask (tested as EP_mid)."""
+    """First opening limit: the mid, rounded up to the cent, never above the ask (a near miss on verified bars, not proven)."""
     return min(ask, math.ceil(round((bid + ask) / 2 * 100, 6)) / 100)
 
 
+def buy_step(bid, ask):
+    """Second opening limit: bid + 3/4 of the spread, rounded up to the cent, between the mid and the ask.
+    Buying at 75% of the spread passed the 203-variable test on verified bars (EP_75); real 2026 fills landed near 0.71-0.73."""
+    return max(buy_limit(bid, ask), min(ask, math.ceil(round((bid + 0.75 * (ask - bid)) * 100, 6)) / 100))
+
+
+def buy_text(qty, bid, ask):
+    m, st = buy_limit(bid, ask), buy_step(bid, ask)
+    if m >= ask - 1e-9:
+        return f"{qty} contract(s) · limit at the ask **${ask:.2f}** (the spread is one tick, so there is nothing to save)."
+    steps = f"limit **${m:.2f}** (mid). If not filled in ~2 min, raise to **${st:.2f}** (75% of the spread, the fill the backtests support). "
+    if st >= ask - 1e-9:
+        steps = f"limit **${m:.2f}** (mid). If not filled in ~2 min, raise to the ask **${ask:.2f}**. "
+        return f"{qty} contract(s) · {steps}Don't chase above the ask."
+    return f"{qty} contract(s) · {steps}If still not filled by ~5 min, the ask **${ask:.2f}** (what the model assumes). Don't chase above the ask."
+
+
 def sell_limit(bid, ask):
-    """Suggested closing limit: bid + 1/4 of the spread, to the cent, never below the bid (tested as XP_25)."""
+    """Suggested closing limit: bid + 1/4 of the spread, to the cent, never below the bid. A cheap try, not a proven gain
+    (XP_25 failed the robustness checks on verified bars), so the alert falls back to the bid quickly."""
     return max(bid, round((bid + 0.25 * (ask - bid)) * 100) / 100)
 
 
@@ -55,8 +73,7 @@ FILL_NOTE = 'Log what you actually paid/received in journal/my_fills.csv (see RE
 def entry(pick, cal, late=None):
     exit_day = cal.nth_after(__import__('datetime').date.fromisoformat(pick['entry']), HOLD_SESSIONS)
     f = [('Contract', f"{occ_to_text(pick['symbol'])}\n`SPY{pick['symbol']}`", False),
-         ('Buy', f"{pick['qty']} contract(s) · limit **${buy_limit(pick['bid'], pick['ask']):.2f}** (mid). If not filled in ~5 min, "
-                 f"raise to the ask **${pick['ask']:.2f}** (the price the model assumes). Don't chase above the ask.", False),
+         ('Buy', buy_text(pick['qty'], pick['bid'], pick['ask']), False),
          ('Cost (model)', f"${pick['total_cost']:.2f} of ${pick['budget']:.2f} budget (5% of ${pick['equity_before']:,.2f})", True),
          ('Delta / DTE', f"{pick['delta']:.3f} (rung {pick['target']}) · {pick['dte']} days", True),
          ('Spread', f"{100 * pick['spread']:.1f}%", True),
@@ -74,7 +91,7 @@ def exit_(tr, late=None):
     bid = f"${tr['exit_bid']:.2f}" if tr.get('exit_bid') is not None else 'n/a'
     if tr.get('exit_bid') is not None and tr.get('exit_ask') is not None and tr['valid_exit'] and sell_limit(tr['exit_bid'], tr['exit_ask']) > tr['exit_bid']:
         sell = (f"{tr['qty']}× `SPY{tr['symbol']}` now · limit **${sell_limit(tr['exit_bid'], tr['exit_ask']):.2f}** (bid + ¼ spread). "
-                f"If not filled in ~5 min, sell at the bid **{bid}**.")
+                f"If not filled in ~2 min, sell at the bid **{bid}**.")
     elif tr['valid_exit']:
         sell = f"{tr['qty']}× `SPY{tr['symbol']}` at the bid **{bid}** now (the spread is too narrow to improve on it)"
     else:

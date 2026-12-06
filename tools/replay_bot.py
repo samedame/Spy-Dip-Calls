@@ -2,10 +2,15 @@
 day by day over the research archive with simulated clocks and fake feeds, then compares the ledger with the backtest.
 
 Usage: python3 tools/replay_bot.py QUOTES_DIR BARS_CSV EXPECTED_TRADES_CSV [OUT_DIR]
+Reference (verified bars): BARS_CSV=tests/fixtures/bars_verified_2017_2026.csv, EXPECTED=tests/fixtures/expected_trades_2026_verified.csv
+(14 trades), with SPOT_CSV=<local research bars with date,spot1000> because the 10:00 spot is licensed data and not committed.
 """
 import csv, sys, os, glob, json, datetime as dt, io, contextlib, tempfile, shutil
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 qdir, bars_csv, exp_csv = sys.argv[1:4]
+# The 10:00 ET spot comes from licensed quote data, so the committed fixture leaves it out; SPOT_CSV (any CSV with date, spot1000,
+# e.g. the local research bars) fills it in.
+SPOT = {r['date']: float(r['spot1000']) for r in csv.DictReader(open(os.environ['SPOT_CSV'])) if r.get('spot1000')} if os.environ.get('SPOT_CSV') else {}
 out = sys.argv[4] if len(sys.argv) > 4 else tempfile.mkdtemp()
 shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
 os.environ.update(DIPCALL_STATE_DIR=out, DRY_RUN='1', TRADIER_API_KEY='fake', START_EQUITY='1500')
@@ -17,7 +22,7 @@ store.DIR = out; store.STATE = os.path.join(out, 'state.json'); store.LEDGER = o
 
 D = dt.date.fromisoformat
 BARS = [dict(date=D(r['date']), open=float(r['open']), high=float(r['high']), low=float(r['low']), close=float(r['close']),
-             adj=float(r['adj']), spot=float(r['spot1000']) if r['spot1000'] else None) for r in csv.DictReader(open(bars_csv))]
+             adj=float(r['adj']), spot=float(r['spot1000']) if r.get('spot1000') else SPOT.get(r['date'])) for r in csv.DictReader(open(bars_csv))]
 BI = {b['date']: b for b in BARS}
 SESS = sorted(dt.date(int(f[-12:-8]), int(f[-8:-6]), int(f[-6:-4])) for f in glob.glob(f'{qdir}/*.csv'))
 CLOCK = {}
@@ -73,7 +78,7 @@ json.dump(posts, open(os.path.join(out, 'discord_payloads.json'), 'w'), indent=1
 buys = [e for p in posts for e in p['embeds'] if e['title'].startswith('🟢 BUY')]
 if buys and not os.environ.get('QUIET'): print('sample BUY embed:'); print(json.dumps(buys[0], indent=1)[:2500])
 sh = json.load(open(store.SHADOW))
-print('shadow books:'); [print('  ' + l) for l in __import__('dipcall.shadow', fromlist=['x']).summary_lines(sh['books'])]
+print('shadow books:'); [print('  ' + l) for l in __import__('dipcall.shadow', fromlist=['x']).summary_lines(sh['books'], sh.get('started'))]
 ctrl = 'MISMATCH ' + sh['control_mismatch'] if sh.get('control_mismatch') else 'ok'
 print('shadow control (BASE == live ledger):', ctrl, ' iv21 days recorded:', len(sh['iv21']))
 fills = sum(1 for _ in open(store.FILLS)) - 1 if os.path.exists(store.FILLS) else 0
