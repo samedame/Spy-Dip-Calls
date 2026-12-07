@@ -1,0 +1,72 @@
+{
+ "books": {
+  "BASE": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "TR_above100": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "TR_ddlt5": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "VR_ivlt20": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "SD_otm0.05": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "SP_pct0.10": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "ST_0.8": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "EX_monthly": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  },
+  "HD_12": {
+   "equity": 1500.0,
+   "position": null,
+   "last_exit": null,
+   "trades": [],
+   "started": "2026-12-07"
+  }
+ },
+ "iv21": {
+  "2026-12-07": 0.17506
+ },
+ "started": "2026-12-07",
+ "last_run": "2026-12-07"
+}
