@@ -2,7 +2,7 @@
 import os, sys, time, json, datetime as dt, traceback
 from zoneinfo import ZoneInfo
 from . import store, notify
-from .feeds import Tradier, yahoo_bars
+from .feeds import market, yahoo_bars
 from .market_calendar import Calendar
 from .strategy import compute_signal, add_deltas, EXP_LO, EXP_HI, occ_to_text
 from .engine import morning_step
@@ -19,7 +19,7 @@ def now_et():
 
 
 def bars_through(day, tr=None):
-    """Daily bars with adjusted close through `day` (inclusive), from Yahoo; Tradier history as fallback."""
+    """Daily bars with adjusted close through `day` (inclusive), from Yahoo; Alpaca SIP (or Tradier) history as fallback."""
     note = None
     try:
         b = [x for x in yahoo_bars() if x['date'] <= day]
@@ -29,19 +29,19 @@ def bars_through(day, tr=None):
     if (not b or b[-1]['date'] != day) and tr is not None:
         h = [x for x in tr.history(day - dt.timedelta(days=90), day) if x['date'] <= day]
         if h and h[-1]['date'] == day:
-            b, src = h, 'tradier (unadjusted closes; dividend within 20 sessions can shift the trigger slightly)'
+            b, src = h, f"{tr.sources.get('history', 'fallback')} (unadjusted closes; dividend within 20 sessions can shift the trigger slightly)"
     return b, src, note
 
 
 def cross_check(sig, day, tr):
-    """Recompute close-location with Tradier's OHLC for the same day; flag if the signal would flip."""
+    """Recompute close-location with the second source's OHLC (Alpaca SIP or Tradier) for the same day; flag a flip."""
     try:
         h = [x for x in tr.history(day - dt.timedelta(days=7), day) if x['date'] == day]
         if not h: return None
         x = h[0]; rng = x['high'] - x['low']
         ibs2 = (x['close'] - x['low']) / rng if rng > 0 else 0.5
         if (ibs2 < 0.25) != (sig['ibs'] < 0.25):
-            return f'⚠️ Borderline: Tradier OHLC gives close location {ibs2:.3f} vs Yahoo {sig["ibs"]:.3f}; the bot follows Yahoo (consolidated).'
+            return f'⚠️ Borderline: {tr.sources.get("history", "second-source")} OHLC gives close location {ibs2:.3f} vs Yahoo {sig["ibs"]:.3f}; the bot follows Yahoo (consolidated).'
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -49,7 +49,7 @@ def cross_check(sig, day, tr):
 
 def morning():
     st = store.load(); now = now_et(); today = now.date()
-    tr = Tradier(); cal = Calendar.load(tr, today)
+    tr = market(); cal = Calendar.load(tr, today)
     if not cal.is_session(today):
         print(f'{today} is not a trading session'); return
     if st['runs'].get('morning') == today.isoformat() and not FORCE:
@@ -158,7 +158,7 @@ def run_shadow(st, today, bars, sig, tr, cal, spot, chain_fn, held):
 
 def evening():
     st = store.load(); now = now_et(); today = now.date()
-    tr = Tradier(); cal = Calendar.load(tr, today)
+    tr = market(); cal = Calendar.load(tr, today)
     if not cal.is_session(today):
         print('not a session'); return
     if st['runs'].get('evening') == today.isoformat() and not FORCE:
@@ -224,13 +224,14 @@ def status():
 
 
 def ping():
-    tr = Tradier(); today = now_et().date()
+    tr = market(); today = now_et().date()
     S, q = tr.spot(); exps = tr.expirations(); cal = Calendar.load(tr, today)
     day = today if (cal.is_session(today) and now_et().hour >= 17) else cal.prev(today)
     bars, src, note = bars_through(day, tr)
     sig = compute_signal(bars[-30:]) if len(bars) >= 24 else None
     notify.post([notify.E('✅ Ping: SPY dip-call 1074506 is wired up', notify.GREEN, [
-        ('Tradier', f'SPY last ${S:.2f}; {len(exps)} expirations; calendar source {cal.source}', False),
+        ('Market data', f"{tr.name}: SPY last ${S:.2f} ({tr.sources.get('spot')}); {len(exps)} expirations ({tr.sources.get('expirations')}); "
+                        f"calendar source {cal.source}", False),
         ('Daily bars', f"{src}, last {bars[-1]['date'] if bars else 'none'}", False),
         ('Latest signal reading', notify.signal_text(sig) + f" → {'SIGNAL' if sig and sig['signal'] else 'no signal'}" if sig else 'n/a', False)])])
 
