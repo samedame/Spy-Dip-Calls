@@ -1,6 +1,15 @@
-"""Market data: Tradier (quotes, chains, calendar, history) and Yahoo chart (adjusted daily bars). Standard library only."""
+"""Market data. Standard library only.
+
+  market()  -> Market: Alpaca free market data first (ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY), Tradier second
+               (TRADIER_API_KEY), per call. Alpaca's free option quotes are *indicative* (derived from OPRA, not exchange
+               quotes); Market.sources records which source answered each kind of request so alerts can say so.
+  Tradier   -> quotes, chains, calendar, history (needs a funded Tradier account for market data).
+  yahoo_bars -> consolidated adjusted daily bars (the signal source).
+"""
 import json, time, datetime as dt, urllib.request, urllib.parse, os
+from zoneinfo import ZoneInfo
 from .strategy import Quote
+from . import alpaca_options as alp
 
 TRADIER = 'https://api.tradier.com/v1'
 UA = 'Mozilla/5.0 (dipcall-1074506 alert bot)'
@@ -19,6 +28,8 @@ def _get(url, headers, tries=3, timeout=20):
 
 
 class Tradier:
+    name = 'tradier'
+
     def __init__(self, key=None):
         self.key = key or os.environ.get('TRADIER_API_KEY', '')
         if not self.key:
@@ -74,6 +85,97 @@ class Tradier:
         rows = self._list((j.get('history') or {}).get('day'))
         return [dict(date=dt.date.fromisoformat(r['date']), open=float(r['open']), high=float(r['high']), low=float(r['low']),
                      close=float(r['close']), adj=float(r['close'])) for r in rows]
+
+
+class AlpacaMarket:
+    """Same interface as Tradier, backed by Alpaca's free data plan. calendar() is not offered (Calendar falls back to
+    Tradier, then to its built-in NYSE rules)."""
+    name = 'alpaca'
+    CHAIN_DAYS = 50          # covers DTE_MAX 45 and the shadow books' nearest-21 search
+
+    def __init__(self):
+        if not alp.have_keys():
+            raise RuntimeError('ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY are not set')
+        self._calls = None
+
+    def spot(self):
+        js = alp.stock_snapshot('SPY')
+        p = (js.get('latestTrade') or {}).get('p') or (js.get('minuteBar') or {}).get('c') or (js.get('dailyBar') or {}).get('c')
+        if not p:
+            raise RuntimeError('Alpaca stock snapshot has no SPY price')
+        return float(p), {'symbol': 'SPY', 'last': float(p), 'source': 'alpaca-iex'}
+
+    def _chain_rows(self):
+        if self._calls is None:
+            today = dt.datetime.now(ZoneInfo('America/New_York')).date()
+            S = self.spot()[0]
+            self._calls = [r for r in alp.chain('SPY', type='call', exp_gte=today, exp_lte=today + dt.timedelta(days=self.CHAIN_DAYS),
+                                                strike_gte=round(S * 0.80), strike_lte=round(S * 1.30)) if r['root'] == 'SPY']
+        return self._calls
+
+    def expirations(self):
+        return sorted({r['exp'] for r in self._chain_rows()})
+
+    def chain(self, expiry):
+        return [_alp_quote(r) for r in self._chain_rows() if r['exp'] == expiry]
+
+    def option_quote(self, occ15):
+        sym = 'SPY' + occ15[-15:]
+        r = alp.snapshots([sym]).get(sym)
+        return _alp_quote(r) if r else None
+
+    def calendar(self, year, month):
+        raise RuntimeError('Alpaca calendar not used')
+
+    def history(self, start, end):
+        rows = alp.stock_daily_bars('SPY', start, end)
+        return [dict(date=r['date'], open=r['open'], high=r['high'], low=r['low'], close=r['close'], adj=r['close']) for r in rows]
+
+
+def _alp_quote(r):
+    sym = r['occ'][-15:]
+    return Quote(symbol=sym, expiry=r['exp'], strike=r['K'], bid=r['bid'], ask=r['ask'], bid_size=int(r['bid_size']), ask_size=int(r['ask_size']))
+
+
+class Market:
+    """Tries each source in order for every call; remembers which one answered (sources[method] = name)."""
+    def __init__(self, sources):
+        self.chain_sources = [s for s in sources if s is not None]
+        if not self.chain_sources:
+            raise RuntimeError('No market-data source: set ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY (or TRADIER_API_KEY)')
+        self.sources, self.errors = {}, {}
+
+    @property
+    def name(self):
+        return '+'.join(getattr(s, 'name', type(s).__name__.lower()) for s in self.chain_sources)
+
+    def _call(self, method, *a):
+        errs = []
+        for src in self.chain_sources:
+            try:
+                out = getattr(src, method)(*a)
+                self.sources[method] = getattr(src, 'name', type(src).__name__.lower())
+                return out
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{getattr(src, 'name', type(src).__name__.lower())}: {e}")
+        self.errors[method] = errs
+        raise RuntimeError(f'{method} failed: ' + '; '.join(errs))
+
+    def spot(self): return self._call('spot')
+    def expirations(self): return self._call('expirations')
+    def chain(self, expiry): return self._call('chain', expiry)
+    def option_quote(self, occ15): return self._call('option_quote', occ15)
+    def calendar(self, year, month): return self._call('calendar', year, month)
+    def history(self, start, end): return self._call('history', start, end)
+
+
+def market():
+    srcs = []
+    if alp.have_keys():
+        srcs.append(AlpacaMarket())
+    if os.environ.get('TRADIER_API_KEY'):
+        srcs.append(Tradier())
+    return Market(srcs)
 
 
 def _f(x, d=0.0):

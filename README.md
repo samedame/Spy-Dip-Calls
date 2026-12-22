@@ -103,3 +103,12 @@ The research quote files are licensed (Databento) and are **not** included. The 
 ## Known limits
 - Real fills will differ from the model. The ledger still assumes the ask on entry and the bid on exit; the limit ladder is an improvement to verify with `journal/my_fills.csv`, not something the ledger counts.
 - The edge is unproven. It was picked from 2,107,392 configurations, and the 2026 data was used in its design. Keep positions small.
+
+## Market data source (2026-12-09)
+
+Option chains, single-contract quotes, the SPY spot and the second-source daily bars now come from **Alpaca's free
+market-data plan first** (repo secrets `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`; optional variable
+`ALPACA_OPTIONS_FEED`, default `indicative`) and from Tradier second, call by call (`dipcall/feeds.py: market()`).
+The trading calendar comes from Tradier when it answers, else from the built-in NYSE rules. Run mode `ping` to see
+which source answered. Free-plan Alpaca option quotes are indicative (derived from OPRA, not exchange quotes), so treat
+suggested limit prices as estimates.
